@@ -103,7 +103,132 @@ It is a genuinely visual, clickable product — not a pile of microservices with
 
 ---
 
-## 3. How this was chosen
+## 3. Who uses it, and why
+
+### The honest version first
+
+**No business will ever run this in production to process real payments.** It isn't licensed, isn't
+PCI certified, isn't battle-tested, and shouldn't be. If the pitch were "companies will adopt this as
+their payment processor", that pitch would be a lie and any engineer would spot it in ten seconds.
+
+The pitch is different, and it's a real category: **this is a fake payments environment that
+businesses run in testing.** The precedent is LocalStack — a fake AWS that runs on a laptop.
+Thousands of companies use it in CI every day. Nobody runs it in production. It is still a real
+product with real revenue. *LocalStack, but for card payments.*
+
+### The problem it solves
+
+Every company that takes payments has bugs it cannot reproduce, because the failure lives in someone
+else's system:
+
+- **"We double-charged a customer when the network hiccuped."** You cannot make Stripe's sandbox lose
+  a response packet on demand. You can make yours do it every time.
+- **"Reconciliation broke when the settlement file arrived late."** No real processor will send you a
+  late, truncated file on request. Your chaos panel has a toggle for it.
+- **"What happens at month-end when 50,000 transactions settle at once?"** Load-test a real PSP
+  sandbox and you're rate-limited within a minute.
+- **"We need to test the chargeback flow."** Real disputes take weeks and an actual angry cardholder.
+  Yours takes four seconds.
+- **"Our CI can't reach the internet."** Shared PSP sandboxes are flaky and stateful. A local
+  container is neither.
+
+### Four audiences, ordered by how real they are
+
+| Who | Why they'd run it | Reality check |
+|---|---|---|
+| Engineers integrating payments | Deterministic failures in CI, offline, no rate limits | Largest group. The LocalStack pattern. |
+| QA teams at banks and processors | They already buy neaPay-class licences for exactly this | Proven willingness to pay; a free option gets attention |
+| Fintech onboarding & training | New hires take months to learn this domain | Real but soft — nobody has a budget line for it |
+| Universities and courses | Fintech curricula have almost nothing hands-on | Slow adoption, high goodwill |
+
+**Adoption is a bonus, not the goal.** The objective is a referral conversation at Global Payments.
+If this lands 300 stars, wonderful — but don't spend three months marketing a product you don't need
+to sell.
+
+### What "packaged as a sandbox" actually means
+
+A library is something you assemble. A sandbox is something you *run*. Concretely:
+
+1. **One command.** `docker compose up` brings up the switch, ledger, fake network, three fake issuer
+   banks, dashboards and database.
+2. **Seeded with a believable world.** Merchants, terminals, cardholders, issuers, and ninety days of
+   back-dated transactions — so the dashboards have content the moment it boots.
+3. **Test cards with documented, deterministic behaviour.** The table below *is* the product's API.
+4. **A control API.** Script scenarios rather than clicking: fail this issuer, delay that response,
+   corrupt the next file.
+5. **Time control.** `POST /clock/advance?days=2` and settlement runs — otherwise nobody ever sees the
+   interesting half.
+6. **Reset to clean.** One call back to a known state, so tests stay independent.
+
+| Test card | Outcome | What it lets you test |
+|---|---|---|
+| `4111 1111 1111 1111` | `00` approved | The happy path |
+| `4000 0000 0000 0002` | `05` do not honor | Generic decline handling |
+| `4000 0000 0000 9995` | `51` insufficient funds | Retry and messaging logic |
+| `4000 0000 0000 0069` | `54` expired card | Card-updater flows |
+| `4000 0000 0000 0119` | `91` issuer timeout | Stand-in processing |
+| `4000 0000 0000 0259` | approves, then disputes | The whole chargeback lifecycle |
+| `4000 0000 0000 1976` | approves, response dropped | **Double-charge protection** |
+
+That last row is the one that sells the project. It is the single most expensive bug in payments, and
+no public sandbox on earth lets you reproduce it on demand.
+
+---
+
+## 4. The agentic rail, explained
+
+Card networks were built on an assumption that is quietly breaking: *a human was present.* A card
+number proves possession, not intent. When your agent books a flight, the merchant has no way to know
+whether you authorised that specific purchase, price, or vendor — and if you dispute it later, nobody
+can prove what you actually agreed to.
+
+### The industry's answer: mandates
+
+Google's **AP2** launched September 2025 with 60+ collaborators including Mastercard, Amex, PayPal,
+Adyen and Worldpay. Its core idea is a cryptographically signed permission slip, in two kinds:
+
+- **Intent mandate** — signed *before* the agent shops. *"My agent may buy a flight to Delhi, under
+  ₹8,000, within seven days."*
+- **Cart mandate** — signed at the moment of purchase. *"This exact cart, ₹7,450, from this merchant."*
+
+Each carries a spend cap, a merchant allowlist, an expiry, and a nonce so it cannot be replayed.
+
+### Why this belongs in your project specifically
+
+**A mandate is worthless unless something checks it before the money moves — and the thing that checks
+it is a switch.** You will already have a switch. So Phase 7 adds five steps in front of your existing
+authorization path: verify the signature, check the amount against the cap, check the merchant is on
+the allowlist, check it hasn't expired, check the nonce is unused.
+
+Then it does one more thing, and this is the good part. It **records the mandate hash in the
+authorization record** — so when a dispute arrives in Phase 4, the merchant's evidence isn't a
+receipt, it's cryptographic proof of what the human actually authorised. Your agentic rail and your
+chargeback engine turn out to be the same story.
+
+### And separately: x402
+
+HTTP status code 402, "Payment Required", was reserved in the original spec and never used. Coinbase
+revived it. An API returns `402` with a price; the agent pays in stablecoin — seconds to settle, cents
+in fees — retries, and gets the data. It passed 165 million transactions across roughly 69,000 active
+agents by April 2026.
+
+It exists because card rails physically cannot do this: an agent paying ₹0.50 for one API call would
+cost more in interchange than the payment itself. Adding an x402 endpoint alongside your card rail
+shows you understand *why* a second rail had to be invented — a far better answer than "I integrated
+crypto."
+
+### Sequencing advice
+
+Build this **last, deliberately**. These standards are moving fast and this is the phase most likely
+to need rewriting. More importantly: in a Global Payments conversation, do *not* lead with it. Lead
+with the ISO 8583 switch and the settlement engine — that is their business and that is what earns
+credibility. Then close with the agentic rail as proof you're tracking where the industry is heading.
+
+In that order it reads as depth plus foresight. In the other order it reads as hype.
+
+---
+
+## 5. How this was chosen
 
 Seven candidates were scored against seven axes. Scores are 1–5.
 
@@ -122,13 +247,13 @@ natural modules of A rather than competitors to it.** Reconciliation is a phase.
 translator is a phase. The agentic rail is a phase. Building A gets you the top four ideas in one
 codebase with a single coherent narrative, which is worth far more than four disconnected repos.
 
-The two axes where A scores lowest are *feasibility* (3) and *real-world usefulness* (4). Section 8
-addresses feasibility with a phased plan where every phase is an honest stopping point. Section 6
+The two axes where A scores lowest are *feasibility* (3) and *real-world usefulness* (4). Section 10
+addresses feasibility with a phased plan where every phase is an honest stopping point. Section 3
 addresses usefulness by turning the project into a public good rather than a private demo.
 
 ---
 
-## 4. What is actually happening in payments right now
+## 6. What is actually happening in payments right now
 
 Trends worth building toward, and how each one lands in this project.
 
@@ -162,7 +287,7 @@ employable.
 
 ---
 
-## 5. Why most student fintech projects fail to impress
+## 7. Why most student fintech projects fail to impress
 
 The typical portfolio contains a wallet app with JWT auth, an expense tracker with charts, a
 Stripe-checkout clone, or a "blockchain payment" project. Hiring managers at processors discount all
@@ -182,7 +307,7 @@ these are the questions* is itself the strongest signal you can send.
 
 ---
 
-## 6. The gap this fills
+## 8. The gap this fills
 
 | What exists | What it is | What it doesn't do |
 |---|---|---|
@@ -205,7 +330,7 @@ Positioning line: *"Docker Compose up, and you have a card network."*
 
 ---
 
-## 7. Architecture
+## 9. Architecture
 
 ```
   POS / e-comm SDK ──ISO 8583 (TCP, len-prefixed)──┐
@@ -251,7 +376,7 @@ Positioning line: *"Docker Compose up, and you have a card network."*
 
 ---
 
-## 8. Phased roadmap
+## 10. Phased roadmap
 
 Estimates assume ~15 hours/week. **Every phase ends at a demoable, resume-able state.** The honest
 minimum viable impressive is the end of Phase 3, at roughly three months.
@@ -359,7 +484,7 @@ defensible project on its own.
 
 ---
 
-## 9. Stack
+## 11. Stack
 
 Chosen partly on merit and partly, deliberately, to match Global Payments' environment.
 
@@ -381,7 +506,7 @@ and virtual threads close most of the gap.
 
 ---
 
-## 10. Making it credible
+## 12. Making it credible
 
 Ambition is cheap; evidence is not. Ship all six:
 
@@ -399,7 +524,7 @@ simultaneously marketing, documentation, and interview rehearsal.
 
 ---
 
-## 11. Mapping to the Global Payments conversation
+## 13. Mapping to the Global Payments conversation
 
 When the referral conversation happens, these are the sentences that do the work:
 
@@ -420,7 +545,7 @@ choosing this project.
 
 ---
 
-## 12. If six months is too much
+## 14. If six months is too much
 
 Ranked fallbacks, each genuinely strong:
 
@@ -434,7 +559,7 @@ Ranked fallbacks, each genuinely strong:
 
 ---
 
-## 13. What not to build
+## 15. What not to build
 
 - Another Stripe or Razorpay clone — checkout UI over a payments API is not payments engineering.
 - Anything whose novelty is "on blockchain" without a settlement reason for it being there.
@@ -445,7 +570,7 @@ Ranked fallbacks, each genuinely strong:
 
 ---
 
-## 14. First two weeks, concretely
+## 16. First two weeks, concretely
 
 **Week 1** — Repo, Docker Compose skeleton, Postgres schema for accounts and postings. Implement
 `postTransaction` with balanced-entry enforcement and idempotency keys. Write invariants 1–4 as
