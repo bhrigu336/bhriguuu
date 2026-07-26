@@ -25,7 +25,85 @@ protocol, the same failure modes.
 
 ---
 
-## 2. How this was chosen
+## 2. What this actually is
+
+Follow ₹500 through a coffee shop and the whole thing becomes obvious.
+
+You tap your HDFC debit card at a café in Bangalore. Two seconds later the receipt prints. In those
+two seconds, five parties talked to each other:
+
+| Party | Who | Their job |
+|---|---|---|
+| Cardholder | You | Taps the card |
+| Merchant | The café | Wants ₹500 |
+| **Acquirer** | **Global Payments** | Gave the café its terminal and merchant account. Carries the message, moves the money, eats the risk. |
+| Card network | Visa / RuPay | Routes between banks, sets interchange |
+| Issuer | HDFC | Holds your money, approves or declines |
+
+### The fast half — two seconds
+
+1. The terminal builds an **ISO 8583 `0100`** message: card number, ₹500, merchant ID, terminal ID.
+2. It goes to the **acquirer's switch**, which reads the first six digits and knows this is an HDFC
+   card on RuPay.
+3. The switch forwards to the network, which forwards to HDFC.
+4. HDFC checks balance and fraud rules, approves, and places a **hold** on ₹500. **No money has moved
+   yet** — this is the part everyone gets wrong.
+5. A `0110` response travels back the same path. Receipt prints.
+
+### The slow half — two days
+
+6. At close of business the terminal **batches out**; the acquirer sends a **clearing file**.
+7. The network calculates **interchange** — HDFC keeps ~₹7.50 for carrying the risk.
+8. Positions are **netted and settled** between banks.
+9. Two days later the café sees **₹490**. The missing ₹10 was interchange + network assessment +
+   acquirer markup — which is exactly how Global Payments earns revenue.
+10. If you dispute the charge, a **chargeback** drags the money back along the same path, and the
+    acquirer is liable if the merchant can't defend it.
+
+**The merchant acquiring stack is the software that does steps 2, 3, 6, 8, 9 and 10.** It is the
+machinery between a card tap and a merchant getting paid.
+
+### Do you need real money or real cards?
+
+**No. None of it.** No real cards, no bank partnership, no PCI audit, no licences, no live payments,
+not one rupee. You write *both sides* — your own switch and your own simulated network and issuers —
+driven by the reserved test card numbers (`4111 1111 1111 1111` and friends) that exist precisely
+because they belong to nobody.
+
+This is the design, not a compromise. A flight simulator runs real avionics software against a
+simulated sky, and nobody calls it a toy. Your message formats are real ISO 8583, your interchange
+maths is real, your settlement timing is real. Only the counterparties are yours — which is what lets
+you make an issuer time out on demand, replay two days of settlement in three seconds, and break
+things no production system would let you break. It also means you understand *both* halves; someone
+employed at a real acquirer only ever sees theirs.
+
+### Is it only for companies?
+
+Be clear-eyed: this is business infrastructure, not a consumer app. Nobody downloads it from an app
+store. That isn't a weakness for this goal — Global Payments *is* a B2B infrastructure company, and
+speaking infrastructure is the fastest way to be legible to them. But it changes who "the user" is.
+
+### What it looks like — six real screens
+
+- **Virtual POS terminal.** A card reader in the browser. Punch in a test card and an amount, hit pay,
+  watch `00 APPROVED` or `51 INSUFFICIENT FUNDS` come back. The demo's opening shot.
+- **Merchant dashboard.** What the café owner sees — takings, fee breakdown, payout date, disputes
+  inbox. Behaves like Stripe's dashboard.
+- **Switch operations console.** The one nobody outside a processor has seen: live message flow, raw
+  hex beside decoded ISO 8583 fields, latency per hop, issuer health. This is the screenshot that gets
+  the interview.
+- **Reconciliation console.** The breaks queue — click a ₹4.20 discrepancy, trace which of three
+  records disagrees.
+- **Chaos panel.** Toggles: "make this issuer time out", "drop 10% of responses", "truncate the next
+  clearing file". Watch it survive.
+- **Ledger explorer.** Every posting and hold; drill into any transaction and watch debits and credits
+  balance to zero.
+
+It is a genuinely visual, clickable product — not a pile of microservices with a README.
+
+---
+
+## 3. How this was chosen
 
 Seven candidates were scored against seven axes. Scores are 1–5.
 
@@ -44,13 +122,13 @@ natural modules of A rather than competitors to it.** Reconciliation is a phase.
 translator is a phase. The agentic rail is a phase. Building A gets you the top four ideas in one
 codebase with a single coherent narrative, which is worth far more than four disconnected repos.
 
-The two axes where A scores lowest are *feasibility* (3) and *real-world usefulness* (4). Section 7
-addresses feasibility with a phased plan where every phase is an honest stopping point. Section 8
+The two axes where A scores lowest are *feasibility* (3) and *real-world usefulness* (4). Section 8
+addresses feasibility with a phased plan where every phase is an honest stopping point. Section 6
 addresses usefulness by turning the project into a public good rather than a private demo.
 
 ---
 
-## 3. What is actually happening in payments right now
+## 4. What is actually happening in payments right now
 
 Trends worth building toward, and how each one lands in this project.
 
@@ -84,7 +162,7 @@ employable.
 
 ---
 
-## 4. Why most student fintech projects fail to impress
+## 5. Why most student fintech projects fail to impress
 
 The typical portfolio contains a wallet app with JWT auth, an expense tracker with charts, a
 Stripe-checkout clone, or a "blockchain payment" project. Hiring managers at processors discount all
@@ -104,13 +182,14 @@ these are the questions* is itself the strongest signal you can send.
 
 ---
 
-## 5. The gap this fills
+## 6. The gap this fills
 
 | What exists | What it is | What it doesn't do |
 |---|---|---|
 | jPOS | Mature Java ISO 8583 toolkit, ~20 years old | A library, not a system; steep; the actual switch (jPTS) is commercial |
 | Hyperswitch | Open-source payment orchestrator (Rust) | Routes *outward* to real PSPs; does not model network, issuer, interchange, or settlement |
 | Formance / TigerBeetle / Midaz | Excellent ledgers | Ledger only — no protocol, no clearing, no disputes |
+| neaPay · ISO8583Studio · iso8583.info | ISO 8583 message simulators and certification testers | Message-level only, mostly commercial. They encode and decode packets — no ledger, no interchange, no settlement, no disputes. *Useful to you as a free correctness oracle for your codec.* |
 | Processor sandboxes | Stripe/Adyen/GP test modes | Closed boxes. You cannot see inside, cannot inject faults, cannot learn the mechanics |
 
 **Nothing free lets a developer run the entire card money lifecycle on a laptop and watch it break.**
@@ -126,7 +205,7 @@ Positioning line: *"Docker Compose up, and you have a card network."*
 
 ---
 
-## 6. Architecture
+## 7. Architecture
 
 ```
   POS / e-comm SDK ──ISO 8583 (TCP, len-prefixed)──┐
@@ -172,7 +251,7 @@ Positioning line: *"Docker Compose up, and you have a card network."*
 
 ---
 
-## 7. Phased roadmap
+## 8. Phased roadmap
 
 Estimates assume ~15 hours/week. **Every phase ends at a demoable, resume-able state.** The honest
 minimum viable impressive is the end of Phase 3, at roughly three months.
@@ -280,7 +359,7 @@ defensible project on its own.
 
 ---
 
-## 8. Stack
+## 9. Stack
 
 Chosen partly on merit and partly, deliberately, to match Global Payments' environment.
 
@@ -302,7 +381,7 @@ and virtual threads close most of the gap.
 
 ---
 
-## 9. Making it credible
+## 10. Making it credible
 
 Ambition is cheap; evidence is not. Ship all six:
 
@@ -320,7 +399,7 @@ simultaneously marketing, documentation, and interview rehearsal.
 
 ---
 
-## 10. Mapping to the Global Payments conversation
+## 11. Mapping to the Global Payments conversation
 
 When the referral conversation happens, these are the sentences that do the work:
 
@@ -341,7 +420,7 @@ choosing this project.
 
 ---
 
-## 11. If six months is too much
+## 12. If six months is too much
 
 Ranked fallbacks, each genuinely strong:
 
@@ -355,7 +434,7 @@ Ranked fallbacks, each genuinely strong:
 
 ---
 
-## 12. What not to build
+## 13. What not to build
 
 - Another Stripe or Razorpay clone — checkout UI over a payments API is not payments engineering.
 - Anything whose novelty is "on blockchain" without a settlement reason for it being there.
@@ -366,7 +445,7 @@ Ranked fallbacks, each genuinely strong:
 
 ---
 
-## 13. First two weeks, concretely
+## 14. First two weeks, concretely
 
 **Week 1** — Repo, Docker Compose skeleton, Postgres schema for accounts and postings. Implement
 `postTransaction` with balanced-entry enforcement and idempotency keys. Write invariants 1–4 as
