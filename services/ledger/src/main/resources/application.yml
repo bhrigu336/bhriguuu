@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: switchyard-ledger
+  datasource:
+    url: ${SWITCHYARD_DB_URL:jdbc:postgresql://localhost:5432/ledger}
+    username: ${SWITCHYARD_DB_USER:switchyard}
+    password: ${SWITCHYARD_DB_PASSWORD:switchyard}
+  flyway:
+    enabled: true
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  port: ${SWITCHYARD_LEDGER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
