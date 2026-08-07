@@ -1,0 +1,40 @@
+# Switchyard sandbox — Phase 0.
+#
+#   docker compose up --build
+#
+# brings up PostgreSQL and the ledger service. Later phases add the switch,
+# the simulated network, issuer banks, and the dashboards to this same file:
+# "docker compose up, and you have a card network."
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: switchyard
+      POSTGRES_PASSWORD: switchyard
+      POSTGRES_DB: ledger
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U switchyard -d ledger"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  ledger:
+    build:
+      context: .
+      dockerfile: services/ledger/Dockerfile
+    environment:
+      SWITCHYARD_DB_URL: jdbc:postgresql://postgres:5432/ledger
+      SWITCHYARD_DB_USER: switchyard
+      SWITCHYARD_DB_PASSWORD: switchyard
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
